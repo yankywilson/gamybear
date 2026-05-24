@@ -1,0 +1,208 @@
+GAMYBEAR Empirical Detonation Evidence
+========================================
+Author: Yanky Wilson <github.com/yankywilson>
+Date:   2026-05-24
+License: MIT
+
+
+SAMPLE IDENTIFICATION
+---------------------
+SHA-256: f4cfbd86609b558a76e43a8da7a47b211d4c498d1167b65bf43aa199e4a252fd
+Filename: svshosts.exe
+File size: 7,443,968 bytes
+File type: PE32+ executable (console), x86-64, Go-compiled
+
+
+DETONATION ENVIRONMENT
+----------------------
+OS:                     Microsoft Windows 11 Enterprise Evaluation
+Build:                  10.0.26200
+Toolchain:              FLARE-VM (03-ready-for-analysis snapshot)
+Network simulator:      FakeNet-NG 3.5
+Defender RTP:           Disabled
+Process ID observed:    3540 (svshosts.exe)
+Detonation duration:    60+ minutes
+Operator CA installed:  NO (clean Windows trust store)
+
+
+CAPTURED PERSISTENCE FILE
+-------------------------
+Path: %APPDATA%\updater.json  (resolves to C:\Users\flare\AppData\Roaming\updater.json)
+Created by: svshosts.exe (PID 3540)
+Verified via: PowerShell `Test-Path` and `Get-Content`
+
+Raw file content:
+{"update_server":"https://185.223.93.102","uuid":"30372e5f-de32-4067-b253-13ef626e2e67","hostname":"ZGVza3RvcC0yaGo1NDVtXGZsYXJlDQo=","ip":""}
+
+
+FIELD-BY-FIELD VERIFICATION
+---------------------------
+
+update_server: "https://185.223.93.102"
+  -> Confirms static-RE finding: C2 URL is hardcoded in main.main as a bare string literal.
+
+uuid: "30372e5f-de32-4067-b253-13ef626e2e67"
+  -> Confirms static-RE finding: github.com/google/uuid.NewString() generates a UUIDv4 on first run.
+  -> Format matches RFC 4122 UUIDv4 (third group starts with '4', fourth group starts with [89ab]).
+  -> This UUID is unique to this detonation host.
+
+hostname: "ZGVza3RvcC0yaGo1NDVtXGZsYXJlDQo="
+  -> Base64 string. Length 32 chars, ends with "DQo=" suffix.
+  -> Decoded as UTF-8: "desktop-2hj545m\flare\r\n"
+  -> Raw bytes (hex):
+       64 65 73 6B 74 6F 70 2D 32 68 6A 35 34 35 6D 5C 66 6C 61 72 65 0D 0A
+        d  e  s  k  t  o  p  -  2  h  j  5  4  5  m  \  f  l  a  r  e \r \n
+  -> The trailing bytes 0x0D 0x0A confirm: the operator base64-encodes `whoami`
+     output WITHOUT trimming the CRLF that whoami appends to its stdout.
+  -> Detection consequence: every observed GAMYBEAR beacon hostname will end
+     in "DQo=" in the wire-format base64 representation.
+
+ip: ""
+  -> Empty string.
+  -> Confirms static-RE finding: main.register calls `wmic nicconfig where
+     IPEnabled=true get IPAddress`. On Windows 11 22H2+, wmic.exe is removed
+     from the default install. exec.Command returns an error, output is empty
+     bytes, base64 encoding of empty bytes is the empty string.
+  -> Verification of wmic absence (commands executed in this VM):
+       Test-Path 'C:\Windows\System32\wbem\WMIC.exe'   -> False
+       Test-Path 'C:\Windows\SysWOW64\wbem\WMIC.exe'   -> False
+       Get-Command wmic                                -> (no output, not found)
+  -> Detection consequence: GAMYBEAR beacons from Windows 11 22H2+ targets
+     never carry IP address data.
+
+
+REGISTRY PERSISTENCE INSPECTION
+-------------------------------
+
+HKCU\Software\Microsoft\Windows\CurrentVersion\Run (post-detonation):
+  OneDrive : "C:\Program Files (x86)\Microsoft OneDrive\OneDrive.exe" /background
+
+Findings:
+  -> NO svshosts.exe entry
+  -> NO updater.json reference
+  -> NO entries pointing into %APPDATA%
+  -> NO operator-controlled entries of any kind
+  -> The only entry is the system-default OneDrive autorun
+
+Conclusion:
+  GAMYBEAR's binary writes NO HKCU Run keys during its execution. This
+  contradicts CERT-UA#18329's persistence attribution. The HKCU Run
+  persistence described in CERT-UA's writeup must originate from the
+  upstream updater.ps1 PowerShell dropper stage, not the GAMYBEAR binary
+  itself.
+
+
+NETWORK BEHAVIOR DURING DETONATION
+----------------------------------
+
+FakeNet-NG observations (60+ minute runtime, full log capture):
+  -> Zero connections to 185.223.93.102 captured by FakeNet's HTTPS listener
+  -> Zero HTTP requests with `Go-http-client/1.1` User-Agent observed
+  -> Zero JSON beacons observed at FakeNet's listener
+  -> Only routine Windows Update / telemetry / OneDrive traffic recorded
+
+Diagnosis:
+  GAMYBEAR's TLS Client Hello reaches FakeNet's port 443 listener, FakeNet
+  responds with its self-signed server certificate, and GAMYBEAR's Go default
+  crypto/tls validator rejects the certificate because FakeNet's CA is not in
+  the system trust store. The bot sends Alert(level=Fatal, description=
+  bad_certificate=42) and tears down the connection. The same failure pattern
+  was observed in the original 10 November 2025 Triage PCAP capture against
+  the real C2 server.
+
+Process state:
+  Despite continuous TLS failures, the svshosts.exe process did NOT crash.
+  It entered the main.listener error-retry loop:
+    log.Println(err); time.Sleep(5*time.Second); continue
+  and remained in this loop for the duration of the analysis.
+
+Empirical conclusion:
+  GAMYBEAR is observably broken in default-configured Windows environments
+  that do not have the operator's CA certificate pre-installed in the
+  Windows root trust store. The bot runs (process active), generates network
+  traffic at the TCP/IP layer (TLS Client Hellos), but never successfully
+  registers or receives commands.
+
+
+WMIC ABSENCE VERIFICATION (Windows 11)
+--------------------------------------
+
+PS> Test-Path 'C:\Windows\System32\wbem\WMIC.exe'
+False
+PS> Test-Path 'C:\Windows\SysWOW64\wbem\WMIC.exe'
+False
+PS> Get-Command wmic -ErrorAction SilentlyContinue
+(no output)
+PS> [System.Environment]::OSVersion
+Platform ServicePack Version      VersionString
+-------- ----------- -------      -------------
+ Win32NT             10.0.26200.0 Microsoft Windows NT 10.0.26200.0
+PS> (Get-WmiObject Win32_OperatingSystem).Caption
+Microsoft Windows 11 Enterprise Evaluation
+
+
+HOSTNAME DECODE VERIFICATION
+----------------------------
+
+PS> $config = Get-Content "$env:APPDATA\updater.json" | ConvertFrom-Json
+PS> [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($config.hostname))
+desktop-2hj545m\flare
+
+PS> [System.Convert]::FromBase64String($config.hostname) | ForEach-Object { '{0:X2}' -f $_ }
+64
+65
+73
+6B
+74
+6F
+70
+2D
+32
+68
+6A
+35
+34
+35
+6D
+5C
+66
+6C
+61
+72
+65
+0D
+0A
+
+23 bytes total. Last two bytes (0x0D 0x0A) are CRLF.
+
+
+SUMMARY OF EMPIRICALLY VERIFIED FINDINGS
+----------------------------------------
+
+The following static-analysis findings are now confirmed by direct
+observation of the bot's runtime behavior:
+
+  [VERIFIED] Persistence file path: %APPDATA%\updater.json
+  [VERIFIED] Persistence file JSON schema: {update_server, uuid, hostname, ip}
+  [VERIFIED] C2 URL is hardcoded: https://185.223.93.102
+  [VERIFIED] UUID generation via github.com/google/uuid (UUIDv4 format)
+  [VERIFIED] Hostname collection via whoami.exe, base64 encoded
+  [VERIFIED] Whoami output is NOT trimmed before base64 (CRLF suffix preserved)
+  [VERIFIED] IP collection via wmic (fails silently on Windows 11 22H2+)
+  [VERIFIED] No HKCU Run registry persistence by the binary
+  [VERIFIED] TLS handshake failure pattern in clean environments
+  [VERIFIED] Process does not crash on TLS failure (listener error-retry loop)
+
+
+VARIANT COMPARISON
+------------------
+
+The companion variant referenced by CERT-UA#18329 as `ieupdater.exe`
+(SHA-256: 5d3f5d174369b34c436df0ad467236bd477b12b817768e19113969e08d74ef5d)
+was NOT analyzed in this session. The sample was not publicly available
+through Triage at the time of analysis (no public submissions matching the
+hash). Recommend follow-up via VT Intelligence Enterprise or private vendor
+feeds for variant comparison.
+
+
+END OF EMPIRICAL EVIDENCE

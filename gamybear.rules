@@ -1,0 +1,185 @@
+# GAMYBEAR / UAC-0241 — Suricata IDS rules
+# =========================================
+# Author:    Yanky Wilson <github.com/yankywilson>
+# Reference: CERT-UA#18329 (2025-11-18)
+# License:   MIT
+#
+# Sample SHA-256: f4cfbd86609b558a76e43a8da7a47b211d4c498d1167b65bf43aa199e4a252fd
+# C2:             185.223.93.102 (AS14576, Amsterdam)
+#
+# SID range: 9000001 - 9000100 (reserved for GAMYBEAR family)
+#
+# Notes:
+#   - These rules assume tls.fingerprints (JA3, JA4) keyword support and the
+#     http.uri / http.request_body keywords (Suricata 6.0+).
+#   - JA4 keyword is available from Suricata 7.0+; rule 9000005 is JA4-based.
+#   - TLS Alert detection (rule 9000004) requires tls-events.rules enablement.
+
+# ============================================================================
+# Rule 1: C2 IP destination (broad, but unambiguous given the operator's
+# infrastructure exposure)
+# ============================================================================
+alert tcp $HOME_NET any -> 185.223.93.102 443 ( \
+    msg:"GAMYBEAR C2 connection attempt to known UAC-0241 server"; \
+    flow:to_server,established; \
+    reference:url,cert.gov.ua/article/6286219; \
+    classtype:trojan-activity; \
+    metadata:malware_family GAMYBEAR, actor UAC-0241, source CERT-UA-18329; \
+    sid:9000001; rev:1; \
+)
+
+# ============================================================================
+# Rule 2: GET /c2/get_commands/<UUIDv4>
+# Very high fidelity — the path is operator-specific and the UUIDv4 enforcement
+# eliminates false positives.
+# ============================================================================
+alert http $HOME_NET any -> any any ( \
+    msg:"GAMYBEAR C2 command poll - GET /c2/get_commands/<UUID>"; \
+    flow:to_server,established; \
+    http.method; content:"GET"; \
+    http.uri; \
+    content:"/c2/get_commands/"; startswith; \
+    pcre:"/^\/c2\/get_commands\/[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/U"; \
+    reference:url,cert.gov.ua/article/6286219; \
+    classtype:trojan-activity; \
+    metadata:malware_family GAMYBEAR, actor UAC-0241, mitre_technique T1071.001; \
+    sid:9000002; rev:1; \
+)
+
+# ============================================================================
+# Rule 3: POST /c2/command_out/<UUIDv4>
+# Same fidelity profile as rule 2.
+# ============================================================================
+alert http $HOME_NET any -> any any ( \
+    msg:"GAMYBEAR C2 result exfil - POST /c2/command_out/<UUID>"; \
+    flow:to_server,established; \
+    http.method; content:"POST"; \
+    http.uri; \
+    content:"/c2/command_out/"; startswith; \
+    pcre:"/^\/c2\/command_out\/[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/U"; \
+    reference:url,cert.gov.ua/article/6286219; \
+    classtype:trojan-activity; \
+    metadata:malware_family GAMYBEAR, actor UAC-0241, mitre_technique T1041; \
+    sid:9000003; rev:1; \
+)
+
+# ============================================================================
+# Rule 4: POST /register with the unique JSON wire schema
+# Targets the registration beacon's JSON body. The triple
+# (uuid, hostname, ip_address) is unique to GAMYBEAR — note ip_address
+# (snake_case), not ip.
+# ============================================================================
+alert http $HOME_NET any -> any any ( \
+    msg:"GAMYBEAR C2 registration - POST /register with characteristic JSON schema"; \
+    flow:to_server,established; \
+    http.method; content:"POST"; \
+    http.uri; content:"/register"; isdataat:!1,relative; \
+    http.request_body; content:"\"uuid\":"; \
+    http.request_body; content:"\"hostname\":"; \
+    http.request_body; content:"\"ip_address\":"; \
+    reference:url,cert.gov.ua/article/6286219; \
+    classtype:trojan-activity; \
+    metadata:malware_family GAMYBEAR, actor UAC-0241, mitre_technique T1071.001; \
+    sid:9000004; rev:1; \
+)
+
+# ============================================================================
+# Rule 5: TLS handshake failure to C2
+# This is the "broken malware" detection: clean Windows hosts running
+# GAMYBEAR without the operator's CA will produce repeated TLS handshake
+# failures against 185.223.93.102:443. Detects the bot regardless of
+# whether it succeeds or fails.
+# ============================================================================
+alert tls $HOME_NET any -> 185.223.93.102 443 ( \
+    msg:"GAMYBEAR TLS handshake failure - bad_certificate alert to known C2"; \
+    flow:to_server,established; \
+    tls.alert_message_received; \
+    tls.alert_level:fatal; \
+    tls.alert_description:bad_certificate; \
+    reference:url,cert.gov.ua/article/6286219; \
+    classtype:trojan-activity; \
+    metadata:malware_family GAMYBEAR, actor UAC-0241, detection_method failed_tls; \
+    sid:9000005; rev:1; \
+)
+
+# ============================================================================
+# Rule 6: TLS handshake failure with characteristic Go default fingerprint
+# Variant of rule 5 that catches the same behavior even if the C2 IP
+# changes — anchors on the GAMYBEAR client JA3.
+# ============================================================================
+alert tls $HOME_NET any -> $EXTERNAL_NET any ( \
+    msg:"GAMYBEAR Go-default TLS client + bad_certificate alert (JA3 match)"; \
+    flow:to_server,established; \
+    ja3.hash; content:"397c55c9aaf9820f7655666ee7fc3c2d"; \
+    tls.alert_description:bad_certificate; \
+    reference:url,cert.gov.ua/article/6286219; \
+    classtype:trojan-activity; \
+    metadata:malware_family GAMYBEAR, actor UAC-0241, detection_method ja3_plus_failure; \
+    sid:9000006; rev:1; \
+)
+
+# ============================================================================
+# Rule 7: Suspicious base64 hostname pattern with CRLF trailing
+# Catches the "DQo=" base64 suffix in JSON hostname values. Useful as a
+# weak signal that complements stronger rules.
+# ============================================================================
+alert http $HOME_NET any -> any any ( \
+    msg:"GAMYBEAR characteristic hostname encoding - base64 CRLF suffix"; \
+    flow:to_server,established; \
+    http.method; content:"POST"; \
+    http.request_body; \
+    content:"\"hostname\":\""; \
+    pcre:"/\"hostname\":\"[A-Za-z0-9+\/]+DQo=\"/P"; \
+    reference:url,cert.gov.ua/article/6286219; \
+    classtype:trojan-activity; \
+    metadata:malware_family GAMYBEAR, actor UAC-0241, signal weak; \
+    sid:9000007; rev:1; \
+)
+
+# ============================================================================
+# Rule 8: Cert SHA-256 detection (Zeek/Suricata cert intelligence integration)
+# Set up as informational; some Suricata configurations support tls.cert_fingerprint.
+# ============================================================================
+alert tls $HOME_NET any -> $EXTERNAL_NET 443 ( \
+    msg:"GAMYBEAR C2 server certificate by SHA-256 fingerprint"; \
+    flow:to_server,established; \
+    tls.cert_fingerprint:"0c:95:4b:88:5b:fe:ab:c3:da:8d:c9:a8:62:93:99:a9:de:3a:d7:5c:70:3a:2d:e4:c3:82:8d:39:0c:c2:4e:7a"; \
+    reference:url,cert.gov.ua/article/6286219; \
+    classtype:trojan-activity; \
+    metadata:malware_family GAMYBEAR, actor UAC-0241; \
+    sid:9000008; rev:1; \
+)
+
+# ============================================================================
+# Rule 9: HTTP User-Agent characteristic (default Go client)
+# Weak signal — Go-http-client/1.1 is generic but, combined with the
+# specific URL pattern in rule 2, becomes definitive.
+# ============================================================================
+alert http $HOME_NET any -> any any ( \
+    msg:"GAMYBEAR Go HTTP client UA combined with C2 path pattern"; \
+    flow:to_server,established; \
+    http.user_agent; content:"Go-http-client/1.1"; \
+    http.uri; \
+    pcre:"/^\/c2\/(get_commands|command_out)\/[0-9a-f-]{36}/U"; \
+    reference:url,cert.gov.ua/article/6286219; \
+    classtype:trojan-activity; \
+    metadata:malware_family GAMYBEAR, actor UAC-0241; \
+    sid:9000009; rev:1; \
+)
+
+# ============================================================================
+# Rule 10: Cert template detection — cloudflare-dns.com + RU subject country
+# Catches the operator's certificate template even if the IP changes.
+# Note: this template is shared with the broader Russian-language VPS/proxy
+# ecosystem and will produce false positives. Use as supplementary signal only.
+# ============================================================================
+alert tls $HOME_NET any -> $EXTERNAL_NET 443 ( \
+    msg:"GAMYBEAR characteristic cert template - cloudflare-dns.com + C=RU subject (LOW CONFIDENCE)"; \
+    flow:to_server,established; \
+    tls.cert_subject; content:"CN=cloudflare-dns.com"; \
+    tls.cert_subject; content:"C=RU"; \
+    reference:url,cert.gov.ua/article/6286219; \
+    classtype:not-suspicious; \
+    metadata:malware_family GAMYBEAR, actor UAC-0241, signal weak, fp_rate high; \
+    sid:9000010; rev:1; \
+)

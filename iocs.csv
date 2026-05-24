@@ -1,0 +1,38 @@
+type,value,source,confidence,notes
+sha256,f4cfbd86609b558a76e43a8da7a47b211d4c498d1167b65bf43aa199e4a252fd,first-hand,high,GAMYBEAR svshosts.exe — analyzed in this repo
+sha256,5d3f5d174369b34c436df0ad467236bd477b12b817768e19113969e08d74ef5d,CERT-UA#18329,high,GAMYBEAR ieupdater.exe — variant not analyzed in this repo
+sha256,b1f71dd2e152d46cc0c423cfe563c9215182dc68afdca7b0a19c134ef9f0895e,CERT-UA#18329,high,LaZagne credential dumper (be53ff4f4b5daa.exe)
+sha256,550fc52e7adcdf237666a7e3cb324e8f71f7ca1cd6cd3b681e44a337d4ba4d66,CERT-UA#18329,high,RESOCKS SOCKS proxy
+ipv4,185.223.93.102,first-hand,high,GAMYBEAR C2 (AS14576 HOSTING-SOLUTIONS BV; Amsterdam)
+ipv4,136.0.141.69,CERT-UA#18329,high,Additional UAC-0241 infrastructure
+ipv4,45.159.189.85,CERT-UA#18329,high,Additional UAC-0241 infrastructure
+ipv4,62.182.84.66,CERT-UA#18329,high,Additional UAC-0241 infrastructure
+domain,grizzlyconnect.net,CERT-UA#18329,high,UAC-0241 domain
+domain,testnl.grizzlyconnect.net,CERT-UA#18329,high,UAC-0241 subdomain
+email,sumy.dsns.gov.ua@gmail.com,CERT-UA#18329,high,Compromised Gmail used for initial delivery
+url,https://185.223.93.102/register,first-hand,high,GAMYBEAR C2 registration endpoint
+url,https://185.223.93.102/c2/get_commands/,first-hand,high,GAMYBEAR C2 command poll base URL (UUID appended)
+url,https://185.223.93.102/c2/command_out/,first-hand,high,GAMYBEAR C2 result submission base URL (UUID appended)
+file_path,%APPDATA%\updater.json,first-hand,high,GAMYBEAR persistence/identity file
+file_name,svshosts.exe,CERT-UA#18329,high,GAMYBEAR variant filename
+file_name,ieupdater.exe,CERT-UA#18329,high,GAMYBEAR variant filename
+mutex_or_string,Z:/Builder/out/g4myb34r_backdoor.go,first-hand,high,Operator's embedded source file path (DWARF)
+mutex_or_string,C:/Users/fuckthereversers/go/pkg/mod,first-hand,high,Operator's Go module path (DWARF)
+mutex_or_string,pXjhKBRwl8Jz266eHpWV,first-hand,high,Go BuildID prefix for this specific build
+cert_sha256,0c954b885bfeabc3da8dc9a8629399a9de3ad75c703a2de4c3828d390cc24e7a,first-hand,high,C2 TLS cert SHA-256 (self-signed; CN=cloudflare-dns.com C=RU)
+cert_sha1,c0afb91b46bcdcd0f2a69f50fa81215eceafe7d4,first-hand,high,C2 TLS cert SHA-1
+cert_spki_sha256,9c1daf9ddc8eae8a87def79e7e451e041ffb9daea7742b36c5fd517c50dadaf7,first-hand,high,C2 TLS cert SPKI SHA-256
+cert_serial,75ffd826eb99b28abaed15aa0cb7d3517242b058,first-hand,high,C2 TLS cert serial number
+ja3,397c55c9aaf9820f7655666ee7fc3c2d,first-hand,medium,GAMYBEAR TLS Client Hello JA3 (matches default Go crypto/tls)
+ja4,t13i1910h2_9dc949149365_e7c285222651,first-hand,medium,GAMYBEAR TLS Client Hello JA4 (matches default Go crypto/tls)
+network_pattern,/c2/get_commands/[0-9a-f-]{36},first-hand,high,GAMYBEAR command-poll URL regex (UUIDv4 suffix)
+network_pattern,/c2/command_out/[0-9a-f-]{36},first-hand,high,GAMYBEAR result-submission URL regex (UUIDv4 suffix)
+network_pattern,"{""uuid"":""...""""hostname"":""...""""ip_address"":""...""}",first-hand,high,Registration POST body schema (snake_case ip_address)
+network_pattern,"{""uuid"":""..."",""command"":""..."",""output"":""<b64>""}",first-hand,high,Result POST body schema
+behavioral,exec.Command without cmd.exe shell,first-hand,high,Commands execute directly via Go exec.Command
+behavioral,STARTF_USESHOWWINDOW = SW_HIDE,first-hand,high,Hidden console flag (CREATE_NO_WINDOW behavior)
+behavioral,base64(whoami stdout with trailing CRLF),first-hand,high,Hostname encoding always ends in 'DQo=' base64 suffix
+behavioral,wmic nicconfig where IPEnabled=true get IPAddress,first-hand,high,IP enumeration (fails silently on Windows 11 22H2+)
+behavioral,15-second poll cadence on success,first-hand,high,Listener sleeps 15s between successful polls
+behavioral,5-second retry cadence on error,first-hand,high,Listener sleeps 5s after GET/parse error
+behavioral,log.Fatal on POST error in sender,first-hand,high,Bot process terminates on first send failure
